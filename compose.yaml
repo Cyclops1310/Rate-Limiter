@@ -1,0 +1,58 @@
+name: ratelimiter
+
+services:
+  redis:
+    image: redis:7.4-alpine
+    ports:
+      - "6379:6379"
+    # No persistence: rate-limit state is short-lived and safe to lose on restart.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  # 3 identical replicas sharing one Redis. No host port: reach them through nginx.
+  api:
+    build:
+      context: .
+      target: base
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      RATE_LIMIT_FAIL_MODE: open
+      # 250 ms, not the 100 ms code default: on a laptop's Docker Desktop VM the
+      # first Redis call after a rebuild can exceed 100 ms and fail open.
+      RATE_LIMIT_TIMEOUT_MS: "250"
+    deploy:
+      replicas: 3
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+
+  # Runs tests/integration inside this network:  docker compose run --rm tester
+  tester:
+    build:
+      context: .
+      target: test
+    profiles: ["test"]
+    environment:
+      STACK_URL: http://nginx
+    depends_on:
+      nginx:
+        condition: service_started
+
+  nginx:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "8080:80"
+    depends_on:
+      api:
+        condition: service_healthy

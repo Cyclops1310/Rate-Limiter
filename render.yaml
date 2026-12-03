@@ -1,0 +1,38 @@
+# Render Blueprint: free Docker web service + free Render Key Value (Valkey 8,
+# Redis-compatible, supports Lua). Both in the same region so the API reaches
+# the store over Render's private network; no Redis password leaves Render.
+services:
+  - type: web
+    name: ratelimiter-demo
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    envVars:
+      - key: REDIS_HOST
+        fromService:
+          type: keyvalue
+          name: ratelimiter-redis
+          property: host
+      - key: REDIS_PORT
+        fromService:
+          type: keyvalue
+          name: ratelimiter-redis
+          property: port
+      - key: RATE_LIMIT_FAIL_MODE
+        value: open
+      - key: RATE_LIMIT_TIMEOUT_MS
+        value: "250"
+      - key: REDIS_MAX_CONNECTIONS
+        value: "20" # free Key Value allows 50 connections
+
+  - type: keyvalue
+    name: ratelimiter-redis
+    plan: free # 25 MB, no persistence (fine: limiter state is short-lived)
+    region: singapore
+    ipAllowList: [] # private network only, no public access
+    # Every limiter key has a TTL, so if memory fills, evict the keys closest
+    # to expiring first (they matter least). noeviction would make writes fail.
+    maxmemoryPolicy: volatile-ttl
